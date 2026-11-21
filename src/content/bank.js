@@ -24,6 +24,7 @@ export function bankLanguage(language) {
 }
 
 const cache = new Map()
+const MIN_TOPIC_POOL = 40
 
 export function loadBank(mode, language) {
   const k = `${mode}|${bankLanguage(language)}`
@@ -39,17 +40,18 @@ export function loadBank(mode, language) {
 
 /**
  * Every bank item for a setup, or null when the bank does not cover it.
- * Heads Up banks are { topics: { id: [easy, medium, hard] }, general: { id: [n, n, n] } }, where
- * the first n items of each level are common knowledge and make up the mixed topic.
+ * Heads Up banks are { anything: [easy, medium, hard], topics: { id: [easy, medium, hard] } }; the mixed topic plays `anything`.
  */
 export function bankPool(mode, bank, { topic, levels }) {
   if (!bank) return null
   if (mode === 'pairs') return bank
   if (mode === 'mime') return levels.flatMap((l) => bank[l - 1] || [])
-  if (topic === 'mixed') {
-    return Object.entries(bank.topics).flatMap(([id, byLevel]) =>
-      levels.flatMap((l) => (byLevel[l - 1] || []).slice(0, bank.general?.[id]?.[l - 1] || 0)))
-  }
+  if (topic === 'mixed') return levels.flatMap((l) => bank.anything?.[l - 1] || [])
   const t = bank.topics[topic]
-  return t ? levels.flatMap((l) => t[l - 1] || []) : null
+  if (!t) return null
+  const pool = levels.flatMap((l) => t[l - 1] || [])
+  const gap = (l) => Math.min(...levels.map((x) => Math.abs(x - l)))
+  const rest = [1, 2, 3].filter((l) => !levels.includes(l)).sort((a, b) => gap(a) - gap(b) || b - a)
+  for (const l of rest) if (pool.length < MIN_TOPIC_POOL) pool.push(...(t[l - 1] || []))
+  return pool
 }

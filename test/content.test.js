@@ -7,6 +7,7 @@ import {
 } from '../src/content/history.js'
 import { normalizeItems, normalizePairs } from '../src/content/openrouter.js'
 import { buildWordPrompt, buildPairPrompt } from '../src/content/prompts.js'
+import { resolveTopic } from '../src/content/packs/topics.js'
 
 // Each test gets its own topic: background refills from a previous test must not be able
 // to write into the history key the next one reads.
@@ -297,11 +298,11 @@ test('thinking effort is sent only when set', async () => {
 /* ------------------------------ built-in banks ----------------------------- */
 
 const wordBank = {
+  anything: [['Cat', 'Bread'], ['Giraffe', 'Sushi'], ['Dog']],
   topics: {
     animals: [['Cat', 'Dog', 'Axolotl'], ['Giraffe'], ['Platypus']],
     food: [['Bread'], ['Sushi', 'Kvass'], []],
   },
-  general: { animals: [2, 1, 1], food: [1, 1, 0] },
 }
 
 test('bank words are served without a key, never repeat, and are remembered', async () => {
@@ -310,8 +311,8 @@ test('bank words are served without a key, never repeat, and are remembered', as
   const feed = newFeed('words', wordBank)
   await feed.configure(cfg)
   assert.equal(feed.needsKey, false)
-  const got = [feed.take(), feed.take(), feed.take()]
-  assert.deepEqual([...got].sort(), ['Axolotl', 'Cat', 'Dog'])
+  const got = Array.from({ length: 5 }, () => feed.take())
+  assert.deepEqual([...got].sort(), ['Axolotl', 'Cat', 'Dog', 'Giraffe', 'Platypus'])
   assert.equal(feed.take(), null)
   assert.equal(feed.status.state, 'exhausted')
   assert.equal(calls.length, 0)
@@ -319,19 +320,45 @@ test('bank words are served without a key, never repeat, and are remembered', as
   assert.deepEqual((await loadHistory(historyKey({ mode: 'words', language: lang(cfg), topic: 'animals' }))).sort(), got.sort())
 })
 
-test('mixed draws only common-knowledge words from every topic, for the chosen levels', () => {
+test('mixed plays the anything deck, for the chosen levels', () => {
   const pool = bankPool('words', wordBank, { topic: 'mixed', levels: [1, 2] })
-  assert.deepEqual(pool.sort(), ['Bread', 'Cat', 'Dog', 'Giraffe', 'Sushi'])
-  assert.deepEqual(bankPool('words', wordBank, { topic: 'food', levels: [2] }), ['Sushi', 'Kvass'])
+  assert.deepEqual(pool.sort(), ['Bread', 'Cat', 'Giraffe', 'Sushi'])
+  assert.deepEqual(bankPool('words', wordBank, { topic: 'food', levels: [2] }), ['Sushi', 'Kvass', 'Bread'])
   assert.equal(bankPool('words', wordBank, { topic: 'my own topic', levels: [2] }), null)
   assert.deepEqual(bankPool('mime', [['a'], ['b'], ['c']], { levels: [1, 3] }), ['a', 'c'])
 })
 
+test('a small topic is topped up with whole other levels, nearest first and harder on ties', () => {
+  assert.deepEqual(bankPool('words', wordBank, { topic: 'animals', levels: [2] }), ['Giraffe', 'Platypus', 'Cat', 'Dog', 'Axolotl'])
+  assert.deepEqual(bankPool('words', wordBank, { topic: 'animals', levels: [3] }), ['Platypus', 'Giraffe', 'Cat', 'Dog', 'Axolotl'])
+  const level = (n, p) => Array.from({ length: n }, (_, i) => `${p}${i}`)
+  const big = { topics: { t: [level(30, 'e'), level(40, 'm'), level(5, 'h')] } }
+  assert.deepEqual(bankPool('words', big, { topic: 't', levels: [2] }), level(40, 'm'))
+  assert.deepEqual(bankPool('words', big, { topic: 't', levels: [3] }), [...level(5, 'h'), ...level(40, 'm')])
+  assert.equal(bankPool('words', big, { topic: 't', levels: [1, 3] }).length, 75)
+})
+
+test('saved topics follow merges, and language-only topics fall back to mixed elsewhere', () => {
+  assert.equal(resolveTopic('dinosaurs', 'ru'), 'animals')
+  assert.equal(resolveTopic('anime', 'en'), 'mixed')
+  assert.equal(resolveTopic('sitcoms', 'en'), 'sitcoms')
+  assert.equal(resolveTopic('sitcoms', 'ru'), 'mixed')
+  assert.equal(resolveTopic('sitcoms', null), 'mixed')
+  assert.equal(resolveTopic('georgia', 'es'), 'georgia')
+})
+
 test('a level with no built-in words is treated like no bank at all', async () => {
-  const feed = newFeed('words', wordBank)
-  await feed.configure({ ...freshBase(), apiKey: '', topic: 'food', levels: [3] })
+  const feed = newFeed('mime', [['a'], [], []])
+  await feed.configure({ ...freshBase(), apiKey: '', levels: [2] })
   assert.equal(feed.needsKey, true)
   assert.equal(feed.status.state, 'no-key')
+  const empty = newFeed('words', { ...wordBank, topics: { ...wordBank.topics, none: [[], [], []] } })
+  await empty.configure({ ...freshBase(), apiKey: '', topic: 'none', levels: [3] })
+  assert.equal(empty.needsKey, true)
+  const food = newFeed('words', wordBank)
+  await food.configure({ ...freshBase(), apiKey: '', topic: 'food', levels: [3] })
+  assert.equal(food.needsKey, false)
+  assert.deepEqual(food.peekAll().sort(), ['Bread', 'Kvass', 'Sushi'])
 })
 
 test('a word seen under one topic is not dealt again under another', async () => {
@@ -339,7 +366,7 @@ test('a word seen under one topic is not dealt again under another', async () =>
   await addToHistory(historyKey({ mode: 'words', language: lang(cfg), topic: 'animals' }), ['cat'])
   const feed = newFeed('words', wordBank)
   await feed.configure({ ...cfg, topic: 'mixed' })
-  assert.deepEqual(feed.peekAll().sort(), ['Bread', 'Dog'])
+  assert.deepEqual(feed.peekAll().sort(), ['Bread'])
 })
 
 test('levels are combined, and an empty choice falls back to medium', async () => {
@@ -354,7 +381,9 @@ test('when the bank runs dry, a key switches to generated words that avoid the b
   const calls = stubApi(() => ({ items: ['Giraffe', 'Cat', 'Zebra'] }))
   const feed = newFeed('words', wordBank)
   await feed.configure({ ...freshBase(), topic: 'animals', levels: [2] })
-  assert.equal(await feed.takeAsync(), 'Giraffe')
+  const dealt = []
+  for (let i = 0; i < 5; i++) dealt.push(await feed.takeAsync())
+  assert.deepEqual(dealt.sort(), ['Axolotl', 'Cat', 'Dog', 'Giraffe', 'Platypus'])
   assert.equal(await feed.takeAsync(), 'Zebra')
   assert.match(calls[0].messages[1].content, /do NOT repeat[\s\S]*Giraffe/)
 })

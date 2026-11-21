@@ -4,6 +4,7 @@ import { idbGet, idbPut } from '../core/storage.js'
 import { historyKey, recentHistory, addToHistory, seenIds, forgetIds, slug, pairKey, pairId, SEND_CAP } from './history.js'
 import { generatePairs, generateWords, GenerationError } from './openrouter.js'
 import { loadBank, bankLanguage, bankPool } from './bank.js'
+import { TOPIC_BY_ID } from './packs/topics.js'
 
 const LOW_WATER = 14
 const TARGET = 34
@@ -209,7 +210,7 @@ export class ContentFeed {
         model: this.cfg.model,
         effort: this.cfg.effort,
         language: this.cfg.language,
-        topic: this.cfg.topic,
+        topic: (this.cfg.topic !== 'mixed' && TOPIC_BY_ID[this.cfg.topic]?.en) || this.cfg.topic,
         levels: this.cfg.levels,
         history,
       }

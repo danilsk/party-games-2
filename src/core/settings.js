@@ -1,4 +1,6 @@
 import { lsGet, lsSet } from './storage.js'
+import { TOPIC_BY_ID, MOVED_TOPICS, resolveTopic } from '../content/packs/topics.js'
+import { bankLanguage } from '../content/bank.js'
 
 export const DEFAULTS = {
   apiKey: '',
@@ -6,7 +8,7 @@ export const DEFAULTS = {
   effort: 'low',
   language: 'en',
   customLanguage: '',
-  levels: [2],
+  levels: [1],
   topic: 'mixed',
   customTopic: '',
   sound: true,
@@ -21,6 +23,7 @@ const OLD_DEFAULT_MODELS = ['openai/gpt-5.6-luna', 'openai/gpt-6-luna', 'openai/
 
 const state = { ...DEFAULTS, ...lsGet('settings', {}) }
 if (OLD_DEFAULT_MODELS.includes(state.model)) state.model = DEFAULTS.model
+if (state.topic !== 'custom') state.topic = TOPIC_BY_ID[MOVED_TOPICS[state.topic] || state.topic]?.id || 'mixed'
 const subs = new Set()
 
 export const settings = {
@@ -61,5 +64,6 @@ export function languageLabel() {
 }
 
 export function activeTopic() {
-  return state.topic === 'custom' ? state.customTopic.trim() : state.topic
+  if (state.topic === 'custom') return state.customTopic.trim()
+  return resolveTopic(state.topic, bankLanguage(activeLanguage()))
 }

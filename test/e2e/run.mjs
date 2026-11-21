@@ -651,10 +651,10 @@ await section('settings', async () => {
   })
   await check('levels toggle independently and the last one stays on', async () => {
     const pressed = () => page.$$eval('[aria-label="Levels"] button', (bs) => bs.map((b) => b.getAttribute('aria-pressed')).join(','))
-    assert((await pressed()) === 'false,true,false', `default levels ${await pressed()}`)
+    assert((await pressed()) === 'true,false,false', `default levels ${await pressed()}`)
     await page.click('[aria-label="Levels"] >> text=Hard')
-    assert((await pressed()) === 'false,true,true', 'hard did not join medium')
-    await page.click('[aria-label="Levels"] >> text=Medium')
+    assert((await pressed()) === 'true,false,true', 'hard did not join easy')
+    await page.click('[aria-label="Levels"] >> text=Easy')
     await page.click('[aria-label="Levels"] >> text=Hard')
     assert((await pressed()) === 'false,false,true', 'the last level was switched off')
     const s = await page.evaluate(() => JSON.parse(localStorage.getItem('pg2:settings')))

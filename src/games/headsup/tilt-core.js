@@ -8,7 +8,13 @@ export const DEFAULT_CONFIG = {
   triggerDeg: 30,
   releaseDeg: 13,
   dwellMs: 100,
+  flickExtraDeg: 10,
+  flickDwellMs: 40,
   returnDwellMs: 70,
+  settleReturnDeg: 12,
+  settleMs: 260,
+  settleSpreadDeg: 4,
+  turnResetDeg: 45,
   cooldownMs: 360,
   armTriggerDeg: 27,
   armDwellMs: 340,
@@ -30,6 +36,12 @@ export const DEFAULT_CONFIG = {
   noGyroAlpha: 0.16,
   accelTrustK: 6,
   invert: false,
+}
+
+export const SENSITIVITY = {
+  easy: { triggerDeg: 24, dwellMs: 90, armTriggerDeg: 22, maxLinearG: 0.62 },
+  normal: {},
+  strict: { triggerDeg: 38, dwellMs: 140, armTriggerDeg: 34, maxLinearG: 0.35, cooldownMs: 450 },
 }
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
@@ -84,11 +96,16 @@ export class TiltProcessor {
     this.lockDir = null
     this.lockSince = null
     this.returnSince = null
+    this.lockPeak = 0
     this.cooldownUntil = -1e9
     this.armProgress = 0
     this.armedAt = -1e9
+    this.turnDeg = 0
 
     this.stillSince = null
+    this.stillFirst = 0
+    this.stillSum = 0
+    this.stillCount = 0
     this.pitch = 0
     this.rel = 0
     this.rollDev = null
@@ -104,6 +121,7 @@ export class TiltProcessor {
     this.mode = mode
     this.candidate = null
     this.armProgress = 0
+    this.turnDeg = 0
     const t = this.lastT ?? 0
     if (mode !== 'idle') this.cooldownUntil = Math.max(this.cooldownUntil, t + 150)
     if (this.lockDir) {
@@ -153,6 +171,7 @@ export class TiltProcessor {
 
     const dt = this.lastT == null ? 0.016 : clamp((t - this.lastT) / 1000, 0.001, 0.1)
     const first = this.lastT == null
+    const gap = !first && t - this.lastT > 150
     this.lastT = t
     this.samples++
 
@@ -161,7 +180,7 @@ export class TiltProcessor {
     const a = { x: s.ax * sign, y: s.ay * sign, z: s.az * sign }
     const aHat = { x: a.x / rawMag, y: a.y / rawMag, z: a.z / rawMag }
 
-    if (!this.g || first) this.g = aHat
+    if (!this.g || first || (gap && Math.abs(rawMag - G) < 0.15 * G)) this.g = aHat
 
     const hasRot = Number.isFinite(s.rx) && Number.isFinite(s.ry) && Number.isFinite(s.rz)
     this.rotMag = hasRot ? Math.hypot(s.rx, s.ry, s.rz) : 0
@@ -169,7 +188,8 @@ export class TiltProcessor {
 
     const prev = this.g
     let pred = prev
-    if (hasRot && this.sawRotation) {
+    let gyroUsed = false
+    if (hasRot && this.sawRotation && !gap) {
       const gain = this.gyroGain || 1
       const wx = s.rx * DEG * gain
       const wy = s.ry * DEG * gain
@@ -179,12 +199,17 @@ export class TiltProcessor {
       const cz = wx * prev.y - wy * prev.x
       const probe = norm({ x: prev.x - cx * dt, y: prev.y - cy * dt, z: prev.z - cz * dt })
       if (this.linearAvg < cfg.maxLinearG) this._scoreGyro(prev, probe, aHat)
-      if (this.gyroGain !== 0) pred = probe
+      if (this.gyroGain !== 0) {
+        pred = probe
+        gyroUsed = true
+        const yawDps = Math.abs(s.rx * prev.x + s.ry * prev.y + s.rz * prev.z)
+        if (yawDps > 8) this.turnDeg += yawDps * dt
+      }
     }
 
     const accelErr = Math.abs(rawMag - G) / G
     const trust = Math.exp(-accelErr * cfg.accelTrustK)
-    const base = this.sawRotation ? cfg.baseAlpha : cfg.noGyroAlpha
+    const base = gyroUsed ? cfg.baseAlpha : cfg.noGyroAlpha
     const alpha = clamp(base * trust, 0.002, 0.35)
     this.g = norm({
       x: pred.x * (1 - alpha) + aHat.x * alpha,
@@ -207,7 +232,14 @@ export class TiltProcessor {
 
     this.still = this.linear < cfg.stillLinearG && this.rotMag < cfg.stillRotDps
     if (this.still) {
-      if (this.stillSince == null) this.stillSince = t
+      if (this.stillSince == null || Math.abs(this.pitch - this.stillFirst) > cfg.settleSpreadDeg) {
+        this.stillSince = t
+        this.stillFirst = this.pitch
+        this.stillSum = 0
+        this.stillCount = 0
+      }
+      this.stillSum += this.pitch
+      this.stillCount++
     } else this.stillSince = null
 
     this._updateOrientationGate(t, events)
@@ -309,6 +341,7 @@ export class TiltProcessor {
       this.phase = 'ready'
       this.rel = 0
       this.cooldownUntil = t + 200
+      this.turnDeg = 0
       events.push({ type: 'calibrated', neutral: this.neutral })
     }
   }
@@ -344,26 +377,31 @@ export class TiltProcessor {
     }
 
     const arming = this.mode === 'arming'
+    if (this._settle(t, events, arming)) return
     const trigger = arming ? cfg.armTriggerDeg : cfg.triggerDeg
-    const dwell = arming ? cfg.armDwellMs : cfg.dwellMs
     const dir = this.rel <= -trigger ? 'down' : this.rel >= trigger ? 'up' : null
-    const allowed = arming ? dir === 'down' : !!dir
+    const allowed = arming ? dir === 'down' && this.turnDeg < cfg.turnResetDeg : !!dir
 
     if (!allowed || this.linearAvg > cfg.maxLinearG) {
-      if (this.candidate && arming) this.armProgress = 0
       this.candidate = null
       if (arming) this.armProgress = 0
       return
     }
 
-    if (!this.candidate || this.candidate.dir !== dir) this.candidate = { dir, since: t }
-    const held = t - this.candidate.since
+    const c = this.candidate?.dir === dir ? this.candidate : { dir, since: t, peak: 0, jolt: 0 }
+    this.candidate = c
+    c.peak = Math.max(c.peak, Math.abs(this.rel))
+    c.jolt = Math.max(c.jolt, this.linear)
+    const held = t - c.since
+    const flick = c.peak >= trigger + cfg.flickExtraDeg && c.jolt < cfg.maxLinearG
+    const dwell = arming ? cfg.armDwellMs : flick ? cfg.flickDwellMs : cfg.dwellMs
     if (arming) this.armProgress = clamp(held / dwell, 0, 1)
 
     if (held >= dwell) {
       this.candidate = null
       this.lockDir = dir
       this.lockSince = t
+      this.lockPeak = Math.abs(this.rel)
       this.returnSince = null
       this.phase = 'locked'
       if (arming) {
@@ -391,6 +429,17 @@ export class TiltProcessor {
       return
     }
     this.returnSince = null
+    this.lockPeak = Math.max(this.lockPeak, Math.abs(this.rel))
+    const settled = this.stillSince != null && t - this.stillSince >= cfg.settleMs
+    if (
+      settled &&
+      Math.abs(this.pitch) <= cfg.neutralMaxDeg &&
+      Math.abs(this.rel) <= Math.max(cfg.releaseDeg, cfg.triggerDeg * 0.7) &&
+      this.lockPeak - Math.abs(this.rel) >= cfg.settleReturnDeg
+    ) {
+      this._rezero(t, events)
+      return
+    }
     // Player re-seated the phone at a new angle: adopt it rather than deadlocking.
     if (
       t - this.lockSince >= cfg.stuckMs &&
@@ -398,14 +447,39 @@ export class TiltProcessor {
       t - this.stillSince >= cfg.stuckStillMs &&
       Math.abs(this.pitch) <= cfg.neutralMaxDeg
     ) {
-      this.neutral = this.pitch
-      this.rel = 0
-      this.lockDir = null
-      this.returnSince = null
-      this.cooldownUntil = t + cfg.cooldownMs
-      this.armProgress = 0
-      events.push({ type: 'recalibrated', neutral: this.neutral })
+      this._rezero(t, events)
     }
+  }
+
+  _rezero(t, events, neutral = this.pitch) {
+    this.neutral = neutral
+    this.rel = this.pitch - neutral
+    this.lockDir = null
+    this.returnSince = null
+    this.candidate = null
+    this.cooldownUntil = Math.max(this.cooldownUntil, t + this.cfg.cooldownMs)
+    this.armProgress = 0
+    this.turnDeg = 0
+    events.push({ type: 'recalibrated', neutral })
+  }
+
+  _settle(t, events, arming) {
+    const cfg = this.cfg
+    const need = arming ? cfg.calibrateMs : cfg.settleMs
+    if (this.candidate || this.stillSince == null || t - this.stillSince < need) return false
+    const mean = this.stillSum / this.stillCount
+    if (Math.abs(mean) > cfg.neutralMaxDeg) return false
+    const off = mean - this.neutral
+    const short = arming ? off > -cfg.armTriggerDeg : Math.abs(off) < cfg.triggerDeg
+    // A turn-around (hand to forehead) voids the old neutral even if the new rest looks like the arm tilt.
+    if ((arming && this.turnDeg >= cfg.turnResetDeg) || (Math.abs(off) > cfg.releaseDeg && short)) {
+      const cooldown = this.cooldownUntil
+      this._rezero(t, events, mean)
+      this.cooldownUntil = cooldown
+      return true
+    }
+    this.turnDeg = 0
+    return false
   }
 
   snapshot() {

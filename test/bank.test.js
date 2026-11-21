@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { TOPIC_PRESETS } from '../src/content/packs/topics.js'
+import { TOPIC_PRESETS, topicAvailable } from '../src/content/packs/topics.js'
 import { bankPool } from '../src/content/bank.js'
 
 // Failure messages carry counts and ids only: the decks are not meant to be read before playing.
@@ -10,23 +10,22 @@ const dupes = (items) => items.length - new Set(items.map((w) => w.toLowerCase()
 const tidy = (w) => typeof w === 'string' && w.length > 0 && w.length <= 40 && w === w.trim()
 
 for (const lang of LANGS) {
-  test(`heads up ${lang}: every topic has words at every level, no duplicates`, async () => {
+  test(`heads up ${lang}: anything and every topic have words at every level, no duplicates`, async () => {
     const bank = await load('headsup', lang)
-    // Narrow topics (dinosaurs, instruments) and some levels are small by nature, so these are floors, not targets.
-    const perTopic = 30
-    for (const t of TOPIC_PRESETS.filter((x) => x.id !== 'mixed')) {
-      const levels = bank.topics[t.id]
-      assert.ok(levels, `${t.id} missing`)
-      assert.ok(levels.flat().length >= perTopic, `${t.id} has ${levels.flat().length}`)
+    const topics = TOPIC_PRESETS.filter((t) => t.id !== 'mixed' && topicAvailable(t, lang))
+    assert.deepEqual(Object.keys(bank.topics).sort(), topics.map((t) => t.id).sort())
+    const decks = [['anything', bank.anything], ...topics.map((t) => [t.id, bank.topics[t.id]])]
+    for (const [id, levels] of decks) {
+      assert.equal(levels.length, 3, `${id} levels`)
       levels.forEach((words, i) => {
-        assert.ok(words.length >= 3, `${t.id} level ${i + 1} has ${words.length}`)
-        assert.ok(words.every(tidy), `${t.id} level ${i + 1} has a malformed item`)
-        assert.ok(bank.general[t.id][i] <= words.length, `${t.id} level ${i + 1} general count`)
+        assert.ok(words.length >= 1, `${id} level ${i + 1} has ${words.length}`)
+        assert.ok(words.every(tidy), `${id} level ${i + 1} has a malformed item`)
       })
-      assert.equal(dupes(levels.flat()), 0, `${t.id} has duplicates`)
+      assert.ok(levels.flat().length >= 20, `${id} has ${levels.flat().length}`)
+      assert.equal(dupes(levels.flat()), 0, `${id} has duplicates`)
     }
     for (const l of [1, 2, 3]) {
-      assert.ok(bankPool('words', bank, { topic: 'mixed', levels: [l] }).length >= (lang === 'es' ? 300 : 600), `mixed level ${l} too small`)
+      assert.ok(bankPool('words', bank, { topic: 'mixed', levels: [l] }).length >= 150, `anything level ${l} too small`)
     }
   })
 

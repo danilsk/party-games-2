@@ -1,6 +1,6 @@
 import { h, sheet, segmented, clear, toast } from './dom.js'
 import { settings, activeTopic, activeLanguage } from '../core/settings.js'
-import { TOPIC_PRESETS, TOPIC_BY_ID, topicName } from '../content/packs/topics.js'
+import { TOPIC_PRESETS, TOPIC_BY_ID, topicName, topicAvailable } from '../content/packs/topics.js'
 import { bankLanguage } from '../content/bank.js'
 import { sfx } from '../core/audio.js'
 import { haptic } from '../core/haptics.js'
@@ -29,8 +29,8 @@ export function topicLabel() {
   const s = settings.all
   const lang = uiLanguage()
   if (s.topic === 'custom') return { emoji: '✨', name: s.customTopic.trim() || 'Custom topic' }
-  const t = TOPIC_BY_ID[s.topic]
-  if (s.topic === 'mixed' || !t) return { emoji: '🎲', name: ANYTHING[lang] }
+  const t = TOPIC_BY_ID[activeTopic()]
+  if (!t || t.id === 'mixed') return { emoji: '🎲', name: ANYTHING[lang] }
   return { emoji: t.emoji, name: topicName(t, lang) }
 }
 
@@ -57,7 +57,7 @@ function openTopicPicker(onPick) {
     const grid = h('div', { class: 'topic-grid' })
     const tiles = [
       { id: 'mixed', emoji: '🎲', ...ANYTHING },
-      ...TOPIC_PRESETS.filter((t) => t.id !== 'mixed'),
+      ...TOPIC_PRESETS.filter((t) => t.id !== 'mixed' && topicAvailable(t, bankLanguage(activeLanguage()))),
     ]
     const search = h('input', { class: 'field', type: 'search', placeholder: 'Search topics…', 'aria-label': 'Search topics' })
     const draw = (q = '') => {
@@ -68,7 +68,7 @@ function openTopicPicker(onPick) {
         if (needle && !name.toLowerCase().includes(needle) && !t.en.toLowerCase().includes(needle)) continue
         grid.append(
           h('button', {
-            class: 'topic-tile', 'aria-pressed': String(settings.get('topic') === t.id),
+            class: 'topic-tile', 'aria-pressed': String(settings.get('topic') !== 'custom' && activeTopic() === t.id),
             onclick: () => {
               settings.set({ topic: t.id })
               sfx('select'); haptic('select')

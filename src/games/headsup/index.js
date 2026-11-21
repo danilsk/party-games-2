@@ -7,14 +7,9 @@ import { keepAwake } from '../../core/wakelock.js'
 import { wordFeed, feedConfigFromSettings } from '../../content/feed.js'
 import { contentSetup, feedStatusLine, muteButton, startButton, noKeyBanner, onCredentialsChange } from '../../ui/content-setup.js'
 import { TiltSensor, motionSupport, sensorHints } from './tilt-sensor.js'
+import { SENSITIVITY } from './tilt-core.js'
 import { fitWord } from './fit.js'
 import './headsup.css'
-
-const SENSITIVITY = {
-  easy: { triggerDeg: 24, dwellMs: 90, armTriggerDeg: 22, maxLinearG: 0.62 },
-  normal: {},
-  strict: { triggerDeg: 38, dwellMs: 140, armTriggerDeg: 34, maxLinearG: 0.35, cooldownMs: 450 },
-}
 
 export function mount(root, ctx) {
   let teardown = () => {}
@@ -412,6 +407,7 @@ function roundScreen(root, show, ctx, { sensor, motion }) {
     }
     // The shield or permission can be changed without reloading, so listen for a late start.
     sensor.onLate = () => {
+      if (state.phase !== 'prep') return
       toast('Motion sensors are working now')
       handoff = true
       show((r, s2, c) => roundScreen(r, s2, c, { sensor, motion: { ok: true } }))
