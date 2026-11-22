@@ -7,6 +7,7 @@ export const ROOT = path.resolve(import.meta.dirname, '../../.deck-build')
 export const LOGS = path.join(ROOT, 'logs')
 export const MODEL = 'claude-opus-5-5'
 export const stats = { calls: 0, failures: 0, inTok: 0, outTok: 0, secs: 0 }
+export const opts = { stopOnLimit: false }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let logFile = 'build.log'
@@ -55,7 +56,7 @@ export async function ask(prompt, schema, tag, effort = 'medium') {
     await appendFile(path.join(LOGS, 'errors.log'), `${new Date().toISOString()} ${tag} ${reason}\n${r.out.slice(0, 3000)}\n${r.err.slice(0, 3000)}\n\n`)
     const limited = /limit|429|529|overload|rate/i.test(`${reason} ${j?.is_error ? j?.result : ''} ${r.err}`)
     await log(`${tag}: call failed (${String(reason).slice(0, 40)}${limited ? ', rate/usage limit' : ''}), try ${attempt}`)
-    if (!limited && attempt >= 6) return null
+    if ((limited && opts.stopOnLimit) || (!limited && attempt >= 6)) return null
     await sleep(limited ? Math.min(15 * 60e3, 60e3 * attempt) : 15e3 * attempt)
   }
 }
