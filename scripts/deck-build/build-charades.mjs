@@ -1,9 +1,9 @@
-// Usage: node build-charades.mjs --step=build|audit|assemble [--langs=en,ru,es] [--lanes=1] [--cap=525,525,315] [--max-batches=N] [--retry-dry] [--redo] [--effort=medium]
+// Usage: node build-charades.mjs --step=build|audit|topup|panel|assemble [--level=2] [--langs=en,ru,es] [--lanes=1] [--cap=525,525,315] [--max-batches=N] [--retry-dry] [--redo] [--effort=medium]
 // Output is counts only: deck words live in .deck-build/charades and must never be printed.
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { CAPS, AREAS, REASONS, GEN_SCHEMA, JUDGE_SCHEMA, AUDIT_SCHEMA, genPrompt, judgePrompt, auditPrompt } from './charades.mjs'
+import { CAPS, AREAS, REASONS, GEN_SCHEMA, JUDGE_SCHEMA, AUDIT_SCHEMA, TOP_JUDGE_SCHEMA, PANEL_SCHEMA, genPrompt, judgePrompt, auditPrompt, topGenPrompt, topJudgePrompt, panelPrompt } from './charades.mjs'
 import { norm } from './norm.mjs'
 import { ROOT, MODEL, stats, opts, log, ask, setLog } from './claude.mjs'
 
@@ -14,6 +14,7 @@ const MIN_RATE = 0.25
 const STRIKES = 3
 const CHUNK = 100
 const LV = [1, 2, 3]
+const TOP = { min: 4, strikes: 2, max: 10, anchors: 40, panel: 50 }
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => a.replace(/^--/, '').split('=')))
 const step = args.step || 'build'
@@ -115,6 +116,87 @@ async function audit(lang, level) {
   await log(`${lang} charades L${level}: audited ${from}..${st.audit.upto} of ${cards.length}, flagged ${JSON.stringify(by)}`)
 }
 
+function anchorsOf(kept) {
+  const old = kept.filter((x) => !x.top)
+  const pool = old.slice(0, Math.ceil(old.length / 2)).filter((x) => x.fame === 5)
+  const n = Math.min(TOP.anchors, pool.length)
+  return Array.from({ length: n }, (_, i) => pool[Math.floor((i * pool.length) / n)].w)
+}
+
+const usable = (st) => {
+  const flagged = new Set((st.audit?.flags || []).map((x) => x.w))
+  return st.kept.filter((x) => !flagged.has(x.w)).length
+}
+
+async function topup(lang, level) {
+  const cells = {}
+  for (const l of LV) cells[l] = await load(file(lang, l))
+  const st = cells[level]
+  const t = (st.top ||= { batches: [], strikes: 0, stop: null })
+  if (t.stop === 'error') t.stop = null
+  const anchors = anchorsOf(st.kept)
+  const tag = `${lang} charades L${level} topup`
+  while (!t.stop) {
+    if (usable(st) >= CAPS[level - 1]) { t.stop = 'cap'; break }
+    if (t.batches.length >= TOP.max) { t.stop = 'max'; break }
+    const deck = LV.flatMap((l) => cells[l].kept.map((x) => x.w))
+    const rejected = LV.flatMap((l) => cells[l].rejected)
+    const gen = await ask(topGenPrompt({ lang, level, deck, rejected, anchors }), GEN_SCHEMA, `${tag} gen`, effort)
+    if (!gen) { t.stop = 'error'; break }
+    const known = new Set([...deck, ...rejected].map(norm))
+    const fresh = []
+    for (const w of (gen.items || []).map((x) => String(x).trim())) {
+      if (!tidy(w) || known.has(norm(w))) continue
+      known.add(norm(w))
+      fresh.push(w)
+    }
+    let keptNow = 0
+    if (fresh.length) {
+      const verdict = await ask(topJudgePrompt({ lang, level, deck, candidates: fresh, anchors }), TOP_JUDGE_SCHEMA, `${tag} judge`, effort)
+      if (!verdict) { t.stop = 'error'; break }
+      const byN = new Map((verdict.verdicts || []).map((v) => [v.n, v]))
+      fresh.forEach((w, i) => {
+        const v = byN.get(i + 1)
+        if (v?.keep && v.fame >= 4 && v.act >= 4 && v.fun >= 4 && v.bar !== 'below') {
+          st.kept.push({ w, fame: v.fame, act: v.act, fun: v.fun, top: true })
+          keptNow++
+        } else st.rejected.push(w)
+      })
+    }
+    t.batches.push({ gen: (gen.items || []).length, fresh: fresh.length, kept: keptNow })
+    t.strikes = keptNow < TOP.min ? t.strikes + 1 : 0
+    if (t.strikes >= TOP.strikes) t.stop = 'dry'
+    await save(file(lang, level), st)
+    await log(`${tag} b${t.batches.length}: gen ${(gen.items || []).length} new ${fresh.length} kept ${keptNow} -> ${usable(st)}/${CAPS[level - 1]}${t.stop ? ` [${t.stop}]` : ''}`)
+  }
+  await save(file(lang, level), st)
+  await log(`DONE ${tag}: +${st.kept.filter((x) => x.top).length} new, ${usable(st)}/${CAPS[level - 1]} usable, ${t.stop}`)
+}
+
+async function panel(lang, level) {
+  const f = file(lang, level)
+  if (!existsSync(f)) return
+  const st = JSON.parse(await readFile(f, 'utf8'))
+  st.audit ||= { flags: [], upto: 0 }
+  const anchors = anchorsOf(st.kept)
+  const todo = st.kept.filter((x) => x.top && x.panel === undefined)
+  let done = 0
+  let flagged = 0
+  for (let i = 0; i < todo.length; i += TOP.panel) {
+    const chunk = todo.slice(i, i + TOP.panel)
+    const res = await ask(panelPrompt({ lang, level, cards: chunk.map((x) => x.w), anchors }), PANEL_SCHEMA, `${lang} charades L${level} panel@${i}`, effort)
+    if (!res) break
+    const bad = new Set((res.flags || []).map((x) => x.n))
+    chunk.forEach((x, j) => {
+      x.panel = !bad.has(j + 1)
+      if (!x.panel) { st.audit.flags.push({ w: x.w, why: 'weak' }); flagged++ }
+    })
+    done += chunk.length
+    await writeFile(f, JSON.stringify(st))
+  }
+  await log(`${lang} charades L${level} panel: checked ${done} of ${todo.length} new, flagged ${flagged}, usable ${usable(st)}/${CAPS[level - 1]}`)
+}
+
 async function assemble(lang) {
   const seen = new Set()
   const out = []
@@ -146,6 +228,13 @@ if (step === 'build') {
   await Promise.all(langs.flatMap((lang) => LV.map((l) => audit(lang, l))))
   const n = Object.values(totals).reduce((a, b) => a + b, 0)
   await log(`AUDIT DONE ${audited} cards, ${n} flagged ${JSON.stringify(totals)} calls ${stats.calls} failures ${stats.failures}`)
+} else if (step === 'topup' || step === 'panel') {
+  const level = Number(args.level || 2)
+  await setLog(`charades-${step}.log`)
+  opts.stopOnLimit = true
+  await log(`START charades ${step} L${level} ${langs.join(',')}, ${MODEL}, ${effort}`)
+  await Promise.all(langs.map((lang) => (step === 'topup' ? topup : panel)(lang, level)))
+  await log(`${step.toUpperCase()} DONE calls ${stats.calls}, failures ${stats.failures}`)
 } else if (step === 'assemble') {
   for (const lang of langs) await assemble(lang)
 }

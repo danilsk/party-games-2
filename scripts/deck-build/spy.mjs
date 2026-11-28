@@ -15,8 +15,8 @@ export const KINDS = {
 
 export const REASONS = ['obscure', 'obvious', 'too-close', 'too-far', 'wording', 'duplicate', 'pattern', 'sensitive']
 
-const GAME = `How the game works: each player secretly gets a word. Everyone gets the same word except one spy, who gets the other word of the pair. The pair is shuffled, so either word can be the spy's. In turn, players give short clues about their word without saying it, then vote out whoever seems to have a different word. In some games the spy does not know they are the spy.`
-const NAME = 'Spy (also called Undercover), a party game'
+export const GAME = `How the game works: each player secretly gets a word. Everyone gets the same word except one spy, who gets the other word of the pair. The pair is shuffled, so either word can be the spy's. In turn, players give short clues about their word without saying it, then vote out whoever seems to have a different word. In some games the spy does not know they are the spy.`
+export const NAME = 'Spy (also called Undercover), a party game'
 const kindLines = Object.entries(KINDS).map(([k, [, text]]) => `- ${k}: ${text}`).join('\n')
 const pairs = (list) => (list.length ? list.map(([a, b]) => `${a} / ${b}`).join('; ') : '(none yet)')
 const kinds = Object.keys(KINDS)

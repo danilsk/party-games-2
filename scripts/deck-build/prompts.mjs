@@ -24,7 +24,7 @@ export const LEVELS = {
 
 const ANYTHING_HARD = ' Up to a third can be well-known abstract ideas, feelings or situations.'
 
-function levelText(topic, level) {
+export function levelText(topic, level) {
   return LEVELS[level] + (topic.tier === 'anything' && level === 3 ? ANYTHING_HARD : '')
 }
 
@@ -69,7 +69,7 @@ export const JUDGE_SCHEMA = {
   required: ['verdicts'],
 }
 
-const GAME = 'Heads Up, a party guessing game: one player holds a card to their forehead and guesses it while friends describe it without saying it, about a minute per round'
+export const GAME = 'Heads Up, a party guessing game: one player holds a card to their forehead and guesses it while friends describe it without saying it, about a minute per round'
 
 export function genPrompt({ lang, topic, level, deck, rejected, areas }) {
   const a = AUDIENCE[lang]
