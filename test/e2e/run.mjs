@@ -457,7 +457,24 @@ await section('headsup fallback', async () => {
     await page.click('button[aria-label="End round"]')
     await page.waitForSelector('.big-score', { timeout: 4000 })
     assert((await page.textContent('.big-score')) === '1')
-    assert((await page.$$('.result-row')).length === 2, 'both words should be listed')
+    assert((await page.$$('.result-row')).length === 3, 'both words and the unfinished one should be listed')
+  })
+  await check('the unfinished word is marked as time up and not scored', async () => {
+    const rows = await page.$$('.result-row')
+    const last = rows[rows.length - 1]
+    assert(await last.evaluate((el) => el.classList.contains('last')), 'last row is not marked')
+    assert(!(await last.evaluate((el) => el.classList.contains('correct'))), 'last word should not count')
+    assert(await last.$('.time-up'), 'no time-up label')
+  })
+  await check('result words can be selected', async () => {
+    const ok = await page.evaluate(() => {
+      const w = document.querySelector('.result-row .w')
+      const allowed = getComputedStyle(w).userSelect !== 'none'
+      const ev = new Event('selectstart', { bubbles: true, cancelable: true })
+      w.firstChild.dispatchEvent(ev)
+      return allowed && !ev.defaultPrevented
+    })
+    assert(ok, 'word text is not selectable')
   })
   await page.__ctx.close()
 })

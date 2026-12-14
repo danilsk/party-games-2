@@ -16,7 +16,10 @@ applyTheme()
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
 
 // Long-press callouts and pinch/double-tap zoom fire pointercancel, which kills hold-to-reveal.
-const isTextField = (t) => t instanceof Element && t.closest('input, textarea, [contenteditable]')
+const isTextField = (t) => {
+  const el = t instanceof Element ? t : t?.parentElement
+  return !!el?.closest('input, textarea, [contenteditable], .selectable')
+}
 for (const type of ['contextmenu', 'selectstart', 'dragstart']) {
   document.addEventListener(type, (e) => { if (!isTextField(e.target)) e.preventDefault() })
 }

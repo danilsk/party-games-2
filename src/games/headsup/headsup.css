@@ -134,7 +134,16 @@
   animation: card-in 0.4s var(--ease) both;
 }
 .result-row.correct { border-color: color-mix(in oklab, var(--ok) 45%, transparent); }
+.result-row.last {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--bad) 55%, transparent);
+  background: color-mix(in oklab, var(--bad) 10%, var(--surface));
+}
 .result-row .w { flex: 1; font-weight: 700; }
+.result-row .time-up {
+  font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--bad); white-space: nowrap;
+}
 .big-score { font-size: clamp(60px, 22vw, 110px); font-weight: 900; letter-spacing: -0.04em; line-height: 1.1;
   padding: 0 0.12em;
   background: linear-gradient(135deg, var(--accent-1), var(--accent-2));

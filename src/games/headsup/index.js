@@ -258,6 +258,7 @@ function roundScreen(root, show, ctx, { sensor, motion }) {
   const finish = () => {
     if (state.phase === 'done') return
     state.phase = 'done'
+    if (state.current) state.results.push({ word: state.current, correct: false, last: true })
     clearInterval(tick)
     sensor.setMode('idle')
     keepAwake(false)
@@ -480,9 +481,10 @@ function resultsScreen(root, show, ctx, state) {
     ),
     h('div', { class: 'hu-results grow', style: { overflowY: 'auto' } },
       ...state.results.map((r, i) =>
-        h('div', { class: `result-row${r.correct ? ' correct' : ''}`, style: { '--i': i, animationDelay: `${i * 40}ms` } },
-          h('span', {}, r.correct ? '✅' : '⤼'),
-          h('span', { class: 'w' }, r.word)
+        h('div', { class: `result-row${r.correct ? ' correct' : ''}${r.last ? ' last' : ''}`, style: { '--i': i, animationDelay: `${i * 40}ms` } },
+          h('span', {}, r.correct ? '✅' : r.last ? '⏱' : '⤼'),
+          h('span', { class: 'w selectable' }, r.word),
+          r.last && h('span', { class: 'time-up' }, 'Time’s up')
         )),
       !state.results.length && h('p', { class: 'tiny dim center' }, 'No words this round.')
     ),
